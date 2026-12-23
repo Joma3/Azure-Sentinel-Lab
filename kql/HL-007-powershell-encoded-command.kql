@@ -1,0 +1,33 @@
+// HomeLab - Malicious PowerShell Process Encoded Command (HL-007)
+// MITRE ATT&CK: T1059.001, T1027 | Severity: High
+
+let PowerShellNames = dynamic(["powershell.exe", "pwsh.exe", "powershell_ise.exe"]);
+let EncodedFlag = @"(?i)\s[-/\x{2013}\x{2014}\x{2015}](e|ec|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)\s+['""]?[A-Za-z0-9+/=]{5,}";
+let FromSecurity =
+    SecurityEvent
+    | where TimeGenerated between (ago(10m) .. ago(5m))
+    | where EventID == 4688
+    | extend ProcessName = tolower(extract(@"[^\\]+$", 0, NewProcessName)),
+             ParentName = tolower(extract(@"[^\\]+$", 0, ParentProcessName))
+    | project TimeGenerated, Computer, User = SubjectUserName, ProcessName, ParentName,
+              CommandLine, DataSource = "Security 4688";
+let FromSysmon =
+    Event
+    | where TimeGenerated between (ago(10m) .. ago(5m))
+    | where Source == "Microsoft-Windows-Sysmon" and EventID == 1
+    | extend ed = parse_xml(EventData)
+    | mv-apply d = ed.DataItem.EventData.Data on (
+          summarize f = make_bag(bag_pack(tostring(d["@Name"]), tostring(d["#text"]))))
+    | extend ProcessName = tolower(extract(@"[^\\]+$", 0, tostring(f.Image))),
+             OriginalFileName = tolower(tostring(f.OriginalFileName)),
+             ParentName = tolower(extract(@"[^\\]+$", 0, tostring(f.ParentImage)))
+    | extend ProcessName = iff(OriginalFileName in ("powershell.exe", "pwsh.dll", "powershell_ise.exe"),
+                               OriginalFileName, ProcessName)
+    | project TimeGenerated, Computer, User = tostring(f.User), ProcessName, ParentName,
+              CommandLine = tostring(f.CommandLine), DataSource = "Sysmon 1";
+union FromSecurity, FromSysmon
+| where ProcessName in (PowerShellNames) or ProcessName == "pwsh.dll"
+| where CommandLine matches regex EncodedFlag
+| summarize Count = count(), FirstTime = min(TimeGenerated), LastTime = max(TimeGenerated),
+            DataSources = make_set(DataSource)
+    by Computer, User, ProcessName, ParentName, CommandLine

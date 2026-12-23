@@ -1,0 +1,20 @@
+// HomeLab - Windows Brute Force Against Single Account (HL-001)
+// MITRE ATT&CK: T1110.001 | Severity: Medium
+
+// Closed, lagged 5-minute window (same convention as the Splunk rule):
+// search 10m→5m ago so late-arriving events are counted, and nothing is counted twice.
+let threshold = 5;
+SecurityEvent
+| where TimeGenerated between (ago(10m) .. ago(5m))
+| where EventID == 4625
+| where TargetUserName !endswith "$"
+| summarize FailedAttempts = count(),
+            UniqueSources = dcount(IpAddress),
+            Sources = make_set(IpAddress, 20),
+            SubStatus = make_set(SubStatus, 10),
+            LogonTypes = make_set(LogonType, 10),
+            FirstTime = min(TimeGenerated),
+            LastTime = max(TimeGenerated)
+    by Computer, TargetUserName, TargetDomainName
+| where FailedAttempts >= threshold
+| extend SourceIp = tostring(Sources[0])

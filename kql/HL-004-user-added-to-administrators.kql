@@ -1,0 +1,11 @@
+// HomeLab - Windows User Added To Administrators (HL-004)
+// MITRE ATT&CK: T1098 | Severity: High
+
+SecurityEvent
+| where TimeGenerated between (ago(10m) .. ago(5m))
+| where EventID == 4732
+| where TargetSid == "S-1-5-32-544"
+| summarize Count = count(), FirstTime = min(TimeGenerated), LastTime = max(TimeGenerated),
+            MemberName = make_set(MemberName, 10)
+    by Computer, AddedBy = SubjectUserName, AddedByDomain = SubjectDomainName,
+       GroupName = TargetUserName, MemberSid
